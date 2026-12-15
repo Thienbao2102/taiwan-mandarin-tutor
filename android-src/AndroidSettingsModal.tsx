@@ -7,10 +7,17 @@ import {
   RefreshCw,
   Server,
   Smartphone,
+  Volume2,
   X,
   AlertCircle,
 } from "lucide-react";
 import {
+  getAndroidBridge,
+  openAndroidTtsSettings,
+  speakChinese,
+} from "@/lib/speech/web-speech";
+import {
+  normalizeOmniRouteUrl,
   probeOmniRouteMobile,
   type MobileOmniRouteSettings,
 } from "./omniroute-mobile";
@@ -43,9 +50,13 @@ export function AndroidSettingsModal({
   } | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
 
+  const isNative = Boolean(getAndroidBridge());
+
   const handleSaveAndTest = async (runProbe: boolean) => {
+    const cleanUrl = normalizeOmniRouteUrl(baseURL);
+    setBaseURL(cleanUrl);
     const next: MobileOmniRouteSettings = {
-      baseURL: baseURL.trim(),
+      baseURL: cleanUrl,
       apiKey: apiKey.trim(),
       model: model.trim() || "auto",
     };
@@ -62,27 +73,31 @@ export function AndroidSettingsModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-[#1E1B18]/45 sm:items-center sm:p-4">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-end justify-center bg-[#1E1B18]/45 sm:items-center sm:p-4"
+    >
       <div
         role="dialog"
         aria-label="Cài đặt OmniRoute & Học tập"
+        onClick={(e) => e.stopPropagation()}
         className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-[#E6DDD0] bg-white p-5 shadow-[0_-12px_40px_rgba(30,27,24,0.2)] sm:rounded-3xl sm:p-6"
       >
         <div className="flex items-center justify-between">
           <div>
             <h2 className="font-tc-serif text-lg font-bold text-[#1E1B18]">
-              Cài đặt OmniRoute & Học tập
+              Cài đặt OmniRoute & Giọng nói
             </h2>
             <p className="mt-0.5 flex items-center gap-1 text-[11px] text-[#8B7F71]">
               <Smartphone className="h-3 w-3" />
-              小美華語 Android v1.1.0 · Hỗ trợ đối thoại giọng nói liên tục
+              小美華語 Android v1.2.0 · Nút Home nổi & Đối thoại liên tục
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Đóng"
-            className="rounded-xl p-2 text-[#6E6358] hover:bg-[#F3EDE2]"
+            className="rounded-xl p-2 text-[#6E6358] hover:bg-[#F3EDE2] cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
@@ -121,7 +136,7 @@ export function AndroidSettingsModal({
               <button
                 type="button"
                 onClick={() => setShowKey((prev) => !prev)}
-                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[#8B7F71]"
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[#8B7F71] cursor-pointer"
                 aria-label="Hiện/ẩn API Key"
               >
                 {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -166,7 +181,7 @@ export function AndroidSettingsModal({
                 type="button"
                 onClick={() => handleSaveAndTest(true)}
                 disabled={testing}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#DFD5C5] bg-white px-3 py-2 text-xs font-semibold text-[#1E1B18]"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#DFD5C5] bg-white px-3 py-2 text-xs font-semibold text-[#1E1B18] cursor-pointer"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${testing ? "animate-spin" : ""}`} />
                 Kiểm tra
@@ -174,7 +189,7 @@ export function AndroidSettingsModal({
               <button
                 type="button"
                 onClick={() => handleSaveAndTest(false)}
-                className="rounded-xl bg-[#C2412D] px-4 py-2 text-xs font-semibold text-white"
+                className="rounded-xl bg-[#C2412D] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
               >
                 Lưu cấu hình
               </button>
@@ -255,36 +270,65 @@ export function AndroidSettingsModal({
             </label>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#FBF8F3] px-3.5 py-3 text-xs">
-            <label className="flex items-center gap-2 font-medium text-[#352F29]">
-              <span>Tốc độ đọc: {profile.voiceSpeed.toFixed(2)}x</span>
-              <input
-                type="range"
-                min={0.65}
-                max={1.25}
-                step={0.05}
-                value={profile.voiceSpeed}
-                onChange={(e) =>
-                  onUpdateProfile({
-                    ...profile,
-                    voiceSpeed: Number(e.target.value),
-                  })
-                }
-                className="accent-[#C2412D]"
-              />
-            </label>
+          <div className="space-y-3 rounded-2xl bg-[#FBF8F3] px-3.5 py-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <label className="flex items-center gap-2 font-medium text-[#352F29]">
+                <span>Tốc độ đọc: {profile.voiceSpeed.toFixed(2)}x</span>
+                <input
+                  type="range"
+                  min={0.65}
+                  max={1.25}
+                  step={0.05}
+                  value={profile.voiceSpeed}
+                  onChange={(e) =>
+                    onUpdateProfile({
+                      ...profile,
+                      voiceSpeed: Number(e.target.value),
+                    })
+                  }
+                  className="accent-[#C2412D]"
+                />
+              </label>
 
-            <label className="inline-flex items-center gap-2 font-medium text-[#352F29]">
-              <input
-                type="checkbox"
-                checked={profile.autoTranslate}
-                onChange={(e) =>
-                  onUpdateProfile({ ...profile, autoTranslate: e.target.checked })
+              <label className="inline-flex items-center gap-2 font-medium text-[#352F29] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={profile.autoTranslate}
+                  onChange={(e) =>
+                    onUpdateProfile({ ...profile, autoTranslate: e.target.checked })
+                  }
+                  className="h-4 w-4 accent-[#C2412D]"
+                />
+                Hiện sẵn dịch Việt
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 border-t border-[#E6DDD0] pt-2.5">
+              <button
+                type="button"
+                onClick={() =>
+                  speakChinese(
+                    "你好！我是小美，歡迎跟我練習台灣華語！",
+                    profile.voiceAccent,
+                    profile.voiceSpeed
+                  )
                 }
-                className="h-4 w-4 accent-[#C2412D]"
-              />
-              Hiện sẵn dịch Việt
-            </label>
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#DFD5C5] bg-white px-3 py-1.5 text-[11px] font-semibold text-[#1E1B18] cursor-pointer"
+              >
+                <Volume2 className="h-3.5 w-3.5 text-[#C2412D]" />
+                Nghe thử giọng đọc
+              </button>
+
+              {isNative && (
+                <button
+                  type="button"
+                  onClick={() => openAndroidTtsSettings()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#FDF6EB] px-3 py-1.5 text-[11px] font-semibold text-[#8C5B18] cursor-pointer"
+                >
+                  Cài gói giọng Trung (Android TTS)
+                </button>
+              )}
+            </div>
           </div>
         </section>
       </div>

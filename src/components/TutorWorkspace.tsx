@@ -6,21 +6,18 @@ import {
   CheckCircle2,
   Compass,
   Flame,
-  Languages,
   Lightbulb,
   Loader2,
   MessageCircle,
   Mic,
   MicOff,
   PhoneCall,
-  RotateCcw,
   Send,
   Settings,
   Sparkles,
   ThumbsUp,
   Flag,
   Volume2,
-  ClipboardCheck,
 } from "lucide-react";
 import { SCENARIOS, getScenarioById } from "@/lib/tutor/scenarios";
 import { getPinyinAndZhuyin } from "@/lib/chinese/phonetics";
@@ -43,6 +40,7 @@ import { ScenariosView } from "@/components/ScenariosView";
 import { FlashcardsView } from "@/components/FlashcardsView";
 import { SessionSummaryModal } from "@/components/SessionSummaryModal";
 import { VoiceCallOverlay } from "@/components/VoiceCallOverlay";
+import { AssistiveHomeMenu } from "@/components/AssistiveHomeMenu";
 import {
   SettingsAuthModal,
   type HealthStatus,
@@ -194,6 +192,7 @@ export function TutorWorkspace() {
   const stopDictationRef = useRef<(() => void) | null>(null);
 
   // Modals & Health
+  const [homeMenuOpen, setHomeMenuOpen] = useState(false);
   const [voiceCallOpen, setVoiceCallOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [health, setHealth] = useState<HealthStatus | null>(null);
@@ -203,6 +202,20 @@ export function TutorWorkspace() {
   const [summarizing, setSummarizing] = useState(false);
   const [activeSummaryModal, setActiveSummaryModal] =
     useState<SessionSummary | null>(null);
+
+  const [toastText, setToastText] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = useCallback((text: string) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    setToastText(text);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastText(null);
+      toastTimerRef.current = null;
+    }, 2400);
+  }, []);
 
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const hydratedRef = useRef(false);
@@ -795,6 +808,10 @@ export function TutorWorkspace() {
 
   const handleFetchHints = async () => {
     if (loadingHints) return;
+    if (hints.length > 0) {
+      setHints([]);
+      return;
+    }
     setLoadingHints(true);
     try {
       const res = await fetch("/api/chat/hints", {
@@ -813,14 +830,21 @@ export function TutorWorkspace() {
         const data = await res.json();
         setHints(data.hints ?? []);
       }
+    } catch {
+      showToast("Chưa tải được gợi ý câu trả lời, thử lại nhé.");
     } finally {
       setLoadingHints(false);
     }
   };
 
   const handleSummarizeSession = async () => {
-    if (summarizing || activeSession.messages.length < 2) return;
+    if (summarizing) return;
+    if (activeSession.messages.length < 2) {
+      showToast("Hãy nhắn ít nhất 1 câu với Tiểu Mỹ trước khi tổng kết phiên nhé!");
+      return;
+    }
     setSummarizing(true);
+    showToast("Đang tổng kết phiên hội thoại...");
     try {
       const res = await fetch("/api/chat/summary", {
         method: "POST",
@@ -839,6 +863,8 @@ export function TutorWorkspace() {
         updateActiveSession((sess) => ({ ...sess, summary }));
         setActiveSummaryModal(summary);
       }
+    } catch {
+      showToast("Không tổng kết được phiên học, hãy thử lại.");
     } finally {
       setSummarizing(false);
     }
@@ -869,6 +895,7 @@ export function TutorWorkspace() {
       turnCount: activeSession.messages.length,
     });
     setActiveSummaryModal(null);
+    showToast("Đã lưu tóm tắt vào Trí nhớ & Flashcards!");
   };
 
   const handleRateMessage = (msgId: string, rating: MessageRating) => {
@@ -878,6 +905,11 @@ export function TutorWorkspace() {
         m.id === msgId ? { ...m, userRating: rating } : m
       ),
     }));
+    showToast(
+      rating === "helpful"
+        ? "Cảm ơn bạn đã đánh giá hữu ích!"
+        : "Đã ghi nhận góp ý về độ tự nhiên tiếng Đài!"
+    );
   };
 
   const handleToggleVoiceInput = () => {
@@ -918,10 +950,30 @@ export function TutorWorkspace() {
     const order: PhoneticMode[] = ["pinyin", "zhuyin", "none"];
     const next = order[(order.indexOf(profile.phoneticMode) + 1) % order.length];
     handleUpdateProfile({ ...profile, phoneticMode: next });
+    showToast(
+      next === "pinyin"
+        ? "Phiên âm: Pinyin"
+        : next === "zhuyin"
+        ? "Phiên âm: Zhuyin (注音符號)"
+        : "Đã ẩn phiên âm"
+    );
+  };
+
+  const toggleAutoTranslate = () => {
+    const next = !profile.autoTranslate;
+    handleUpdateProfile({ ...profile, autoTranslate: next });
+    showToast(next ? "Đã bật dịch tiếng Việt" : "Đã ẩn dịch tiếng Việt");
   };
 
   return (
     <div className="flex min-h-screen flex-col md:flex-row">
+      {toastText && (
+        <div className="pointer-events-none fixed inset-x-4 top-3 z-[70] flex justify-center">
+          <div className="rounded-2xl bg-[#1E1B18]/92 px-4 py-2 text-xs font-medium text-[#FBF8F3] shadow-lg backdrop-blur-md">
+            {toastText}
+          </div>
+        </div>
+      )}
       {/* Desktop Editorial Sidebar */}
       <aside className="hidden w-72 shrink-0 flex-col justify-between border-r border-[#E6DDD0] bg-[#F7F2E8]/85 p-5 md:flex">
         <div>
@@ -1058,9 +1110,9 @@ export function TutorWorkspace() {
       </aside>
 
       {/* Main Content Workspace */}
-      <main className="flex min-h-screen flex-1 flex-col pb-16 md:h-screen md:min-h-0 md:pb-0">
+      <main className="flex min-h-screen flex-1 flex-col md:h-screen md:min-h-0">
         {activeTab === "scenarios" && (
-          <div className="flex-1 overflow-y-auto">
+          <div className="flex-1 overflow-y-auto pb-24 md:pb-8">
             <ScenariosView
               activeScenarioId={activeScenario.id}
               recentSessions={sessions}
@@ -1071,7 +1123,7 @@ export function TutorWorkspace() {
         )}
 
         {activeTab === "flashcards" && (
-          <div className="flex-1 overflow-y-auto">
+          <div className="flex-1 overflow-y-auto pb-24 md:pb-8">
             <FlashcardsView
               flashcards={flashcards}
               memories={memories}
@@ -1092,7 +1144,7 @@ export function TutorWorkspace() {
 
         {activeTab === "chat" && (
           <div className="flex flex-1 flex-col overflow-hidden">
-            {/* Top Conversation Header */}
+            {/* Top Conversation Header — Clean & Spacious */}
             <header className="shrink-0 border-b border-[#E6DDD0] bg-[#FBF8F3]/95 px-4 py-3 backdrop-blur-xs sm:px-6">
               <div className="mx-auto flex max-w-3xl items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
@@ -1120,83 +1172,17 @@ export function TutorWorkspace() {
                   </div>
                 </div>
 
-                {/* Quick Controls */}
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <button
-                    id="voice-call-btn"
-                    type="button"
-                    onClick={() => setVoiceCallOpen(true)}
-                    title="Mở chế độ đối thoại giọng nói liên tục (nghe và trả lời)"
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#2B6B57] px-3 py-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-[#225646] cursor-pointer"
-                  >
-                    <PhoneCall className="h-3.5 w-3.5" />
-                    <span>Đối thoại</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={cyclePhoneticMode}
-                    title="Đổi chế độ phiên âm: Pinyin / Zhuyin 注音 / Ẩn"
-                    className="rounded-xl border border-[#DFD5C5] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#1E1B18] transition-colors hover:bg-[#F3EDE2] cursor-pointer"
-                  >
-                    {profile.phoneticMode === "pinyin"
-                      ? "Pinyin"
-                      : profile.phoneticMode === "zhuyin"
-                      ? "注音"
-                      : "Ẩn âm"}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleUpdateProfile({
-                        ...profile,
-                        autoTranslate: !profile.autoTranslate,
-                      })
-                    }
-                    title="Bật/tắt dịch tiếng Việt"
-                    className={`rounded-xl border p-1.5 transition-colors cursor-pointer ${
-                      profile.autoTranslate
-                        ? "border-[#2B6B57]/35 bg-[#F4F8F6] text-[#2B6B57]"
-                        : "border-[#DFD5C5] bg-white text-[#6E6358]"
-                    }`}
-                  >
-                    <Languages className="h-4 w-4" />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleSummarizeSession}
-                    disabled={summarizing || activeSession.messages.length < 2}
-                    title="Tóm tắt phiên học & lưu trí nhớ"
-                    className="inline-flex items-center gap-1 rounded-xl bg-[#1E1B18] px-3 py-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-[#352F29] disabled:opacity-40 cursor-pointer"
-                  >
-                    {summarizing ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <ClipboardCheck className="h-3.5 w-3.5" />
-                    )}
-                    <span className="hidden sm:inline">Tổng kết</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleSelectScenario(activeScenario)}
-                    title="Bắt đầu lại tình huống này"
-                    className="rounded-xl border border-[#DFD5C5] bg-white p-1.5 text-[#6E6358] hover:bg-[#F3EDE2] cursor-pointer"
-                  >
-                    <RotateCcw className="h-4 w-4" />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setSettingsOpen(true)}
-                    aria-label="Mở cài đặt"
-                    className="rounded-xl border border-[#DFD5C5] bg-white p-1.5 text-[#6E6358] hover:bg-[#F3EDE2] md:hidden cursor-pointer"
-                  >
-                    <Settings className="h-4 w-4" />
-                  </button>
-                </div>
+                {/* Single Primary Voice Call Shortcut — all other features inside the floating iPhone Home Menu */}
+                <button
+                  id="voice-call-btn"
+                  type="button"
+                  onClick={() => setVoiceCallOpen(true)}
+                  title="Mở chế độ đối thoại giọng nói liên tục (nghe và trả lời)"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#2B6B57] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#225646] cursor-pointer"
+                >
+                  <PhoneCall className="h-3.5 w-3.5" />
+                  <span>Đối thoại</span>
+                </button>
               </div>
 
               {/* Mission Checklist Bar */}
@@ -1543,35 +1529,31 @@ export function TutorWorkspace() {
         )}
       </main>
 
-      {/* Mobile Bottom Navigation */}
-      <nav
-        aria-label="Điều hướng di động"
-        className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-[#E6DDD0] bg-[#FFFFFF]/95 px-2 py-2 backdrop-blur-sm md:hidden"
-      >
-        {(
-          [
-            { id: "chat", label: "Trò chuyện", icon: MessageCircle },
-            { id: "scenarios", label: "Kịch bản", icon: Compass },
-            { id: "flashcards", label: "Flashcards", icon: BookOpen },
-          ] as const
-        ).map((item) => {
-          const Icon = item.icon;
-          const active = activeTab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setActiveTab(item.id)}
-              className={`flex flex-col items-center gap-0.5 rounded-xl px-4 py-1 text-[11px] font-semibold cursor-pointer ${
-                active ? "text-[#C2412D]" : "text-[#6E6358]"
-              }`}
-            >
-              <Icon className="h-4 w-4" />
-              <span>{item.label}</span>
-            </button>
-          );
-        })}
-      </nav>
+      {/* Draggable iPhone AssistiveTouch-Style Floating Home Menu */}
+      {!voiceCallOpen && (
+        <AssistiveHomeMenu
+          open={homeMenuOpen}
+          onOpenChange={setHomeMenuOpen}
+          activeTab={activeTab}
+          phoneticMode={profile.phoneticMode}
+          autoTranslate={profile.autoTranslate}
+          dueFlashcardCount={dueCount}
+          omniConfigured={Boolean(health?.omniroute.configured)}
+          omniModelLabel={health?.omniroute.model || "auto"}
+          summarizing={summarizing}
+          avatarSrc="/images/tutor-xiaomei.jpg"
+          onSelectTab={(tab) => setActiveTab(tab)}
+          onStartVoiceCall={() => setVoiceCallOpen(true)}
+          onCyclePhonetic={cyclePhoneticMode}
+          onToggleTranslate={toggleAutoTranslate}
+          onSummarize={handleSummarizeSession}
+          onResetScenario={() => {
+            handleSelectScenario(activeScenario);
+            showToast(`Đã làm mới: ${activeScenario.titleVi}`);
+          }}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
+      )}
 
       {/* Tap-to-Lookup Popover */}
       {lookupState.open && (

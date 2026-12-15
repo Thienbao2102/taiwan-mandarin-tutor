@@ -36,18 +36,32 @@ const PREF_KEYS = {
   model: "xm_omni_model",
 };
 
+export function normalizeOmniRouteUrl(raw: string): string {
+  let clean = (raw || "").trim().replace(/\/+$/, "");
+  if (!clean) return DEFAULT_OMNIROUTE_URL;
+  clean = clean.replace(/\/(home|dashboard|login|models)$/i, "");
+  if (!clean.endsWith("/v1")) {
+    clean = `${clean}/v1`;
+  }
+  return clean;
+}
+
 export function loadOmniRouteSettings(): MobileOmniRouteSettings {
   const bridge = getAndroidBridge();
   if (bridge) {
     return {
-      baseURL: bridge.loadConfig(PREF_KEYS.baseURL) || DEFAULT_OMNIROUTE_URL,
+      baseURL: normalizeOmniRouteUrl(
+        bridge.loadConfig(PREF_KEYS.baseURL) || DEFAULT_OMNIROUTE_URL
+      ),
       apiKey: bridge.loadConfig(PREF_KEYS.apiKey) || "",
       model: bridge.loadConfig(PREF_KEYS.model) || DEFAULT_OMNIROUTE_MODEL,
     };
   }
   try {
     return {
-      baseURL: localStorage.getItem(PREF_KEYS.baseURL) || DEFAULT_OMNIROUTE_URL,
+      baseURL: normalizeOmniRouteUrl(
+        localStorage.getItem(PREF_KEYS.baseURL) || DEFAULT_OMNIROUTE_URL
+      ),
       apiKey: localStorage.getItem(PREF_KEYS.apiKey) || "",
       model: localStorage.getItem(PREF_KEYS.model) || DEFAULT_OMNIROUTE_MODEL,
     };
@@ -61,9 +75,7 @@ export function loadOmniRouteSettings(): MobileOmniRouteSettings {
 }
 
 export function saveOmniRouteSettings(settings: MobileOmniRouteSettings): void {
-  const cleanUrl = (settings.baseURL || DEFAULT_OMNIROUTE_URL)
-    .trim()
-    .replace(/\/+$/, "");
+  const cleanUrl = normalizeOmniRouteUrl(settings.baseURL);
   const cleanKey = (settings.apiKey || "").trim();
   const cleanModel = (settings.model || DEFAULT_OMNIROUTE_MODEL).trim();
 

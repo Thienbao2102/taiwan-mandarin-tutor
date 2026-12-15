@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.media.AudioAttributes;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -134,14 +135,46 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         }
     }
 
+    private boolean selectChineseLocale(String accent) {
+        if (tts == null) return false;
+        Locale[] candidates = "zh-CN".equalsIgnoreCase(accent)
+            ? new Locale[]{
+                Locale.SIMPLIFIED_CHINESE,
+                Locale.forLanguageTag("zh-CN"),
+                Locale.CHINESE,
+                Locale.TAIWAN,
+                Locale.TRADITIONAL_CHINESE
+            }
+            : new Locale[]{
+                Locale.TAIWAN,
+                Locale.forLanguageTag("zh-TW"),
+                Locale.TRADITIONAL_CHINESE,
+                Locale.SIMPLIFIED_CHINESE,
+                Locale.CHINESE
+            };
+
+        for (Locale loc : candidates) {
+            int res = tts.setLanguage(loc);
+            if (res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     @Override
     public void onInit(int status) {
         if (status == TextToSpeech.SUCCESS) {
             ttsReady = true;
-            int res = tts.setLanguage(Locale.TAIWAN);
-            if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                tts.setLanguage(Locale.TRADITIONAL_CHINESE);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                tts.setAudioAttributes(
+                    new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                );
             }
+            selectChineseLocale("zh-TW");
             tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                 @Override
                 public void onStart(String utteranceId) {
@@ -192,7 +225,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         }
 
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            deliverContinuousEvent("error", "", "Thiết bị chưa bật dịch vụ nhận diện giọng nói Google. Bạn có thể bấm nút Micro thường hoặc gõ trực tiếp.");
+            deliverContinuousEvent("error", "", "Máy chưa bật dịch vụ nhận diện giọng nói Google. Hãy kiểm tra ứng dụng Google trên máy hoặc gõ trực tiếp.");
             return;
         }
 
@@ -234,7 +267,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                         error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
                         deliverContinuousEvent("no_speech", "", "");
                     } else if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
-                        deliverContinuousEvent("error", "", "Bạn cần cấp quyền Microphone để trò chuyện giọng nói.");
+                        deliverContinuousEvent("error", "", "Bạn cần cấp quyền Microphone cho Tiểu Mỹ trong Cài đặt ứng dụng.");
                     } else if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
                         deliverContinuousEvent("no_speech", "", "");
                     } else if (error == SpeechRecognizer.ERROR_NETWORK ||
@@ -304,7 +337,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
                 mainHandler.post(() -> startNativeSpeechRecognizer(accent));
             } else {
-                deliverContinuousEvent("error", "", "Bạn cần cấp quyền Microphone trong Cài đặt ứng dụng để dùng đối thoại liên tục.");
+                deliverContinuousEvent("error", "", "Bạn cần cấp quyền Microphone trong Cài đặt ứng dụng để dùng giọng nói.");
             }
         }
     }
@@ -416,7 +449,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
 
         @JavascriptInterface
         public String getAppVersion() {
-            return "1.1.0";
+            return "1.2.0";
         }
 
         @JavascriptInterface
@@ -443,6 +476,22 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         }
 
         @JavascriptInterface
+        public void openTtsSettings() {
+            mainHandler.post(() -> {
+                try {
+                    Intent install = new Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA);
+                    startActivity(install);
+                } catch (Exception e) {
+                    try {
+                        Intent settings = new Intent("com.android.settings.TTS_SETTINGS");
+                        startActivity(settings);
+                    } catch (Exception ignored) {
+                    }
+                }
+            });
+        }
+
+        @JavascriptInterface
         public void vibrateLight() {
             try {
                 Vibrator vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
@@ -464,25 +513,30 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
 
         @JavascriptInterface
         public void speakWithId(String utteranceId, String text, String accent, float rate, boolean queueAdd) {
-            if (!ttsReady || text == null || text.trim().isEmpty()) {
+            if (text == null || text.trim().isEmpty()) {
                 notifyTtsEvent(utteranceId, "done");
+                return;
+            }
+            if (!ttsReady || tts == null) {
+                notifyTtsEvent(utteranceId, "unavailable");
                 return;
             }
             mainHandler.post(() -> {
                 try {
-                    Locale targetLocale = "zh-CN".equalsIgnoreCase(accent)
-                        ? Locale.SIMPLIFIED_CHINESE
-                        : Locale.TAIWAN;
-                    int res = tts.setLanguage(targetLocale);
-                    if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                        tts.setLanguage(Locale.CHINESE);
+                    boolean langOk = selectChineseLocale(accent);
+                    if (!langOk) {
+                        notifyTtsEvent(utteranceId, "unavailable");
+                        return;
                     }
                     float clamped = Math.max(0.55f, Math.min(1.4f, rate));
                     tts.setSpeechRate(clamped);
                     int mode = queueAdd ? TextToSpeech.QUEUE_ADD : TextToSpeech.QUEUE_FLUSH;
-                    tts.speak(text, mode, null, utteranceId);
+                    int speakRes = tts.speak(text, mode, null, utteranceId);
+                    if (speakRes == TextToSpeech.ERROR) {
+                        notifyTtsEvent(utteranceId, "unavailable");
+                    }
                 } catch (Exception ignored) {
-                    notifyTtsEvent(utteranceId, "error");
+                    notifyTtsEvent(utteranceId, "unavailable");
                 }
             });
         }

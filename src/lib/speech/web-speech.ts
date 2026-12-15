@@ -6,6 +6,7 @@ export interface XiaoMeiAndroidBridge {
   saveConfig: (key: string, value: string) => void;
   loadConfig: (key: string) => string;
   setKeepScreenOn?: (enabled: boolean) => void;
+  openTtsSettings?: () => void;
   httpRequest: (
     reqId: string,
     method: string,
@@ -57,6 +58,13 @@ declare global {
   }
 }
 
+type TtsWarningListener = (msg: string) => void;
+let ttsWarningListener: TtsWarningListener | null = null;
+
+export function setTtsWarningListener(listener: TtsWarningListener | null): void {
+  ttsWarningListener = listener;
+}
+
 export function decodeBase64Utf8(b64: string): string {
   if (!b64) return "";
   try {
@@ -76,6 +84,10 @@ export function getAndroidBridge(): XiaoMeiAndroidBridge | null {
   return window.XiaoMeiAndroid ?? null;
 }
 
+export function openAndroidTtsSettings(): void {
+  getAndroidBridge()?.openTtsSettings?.();
+}
+
 export function setKeepScreenAwake(enabled: boolean): void {
   if (typeof window === "undefined") return;
   window.XiaoMeiAndroid?.setKeepScreenOn?.(enabled);
@@ -86,6 +98,35 @@ export function isSpeechSynthesisSupported(): boolean {
   return Boolean(window.XiaoMeiAndroid?.speak || "speechSynthesis" in window);
 }
 
+// ---------- Promise-based TTS for Instant & Continuous Voice ----------
+
+const pendingTtsResolvers = new Map<string, () => void>();
+let ttsListenerRegistered = false;
+
+function ensureTtsListener() {
+  if (ttsListenerRegistered || typeof window === "undefined") return;
+  ttsListenerRegistered = true;
+  window.__xmNativeTtsEvent = (utteranceId: string, event: string) => {
+    if (event === "unavailable") {
+      ttsWarningListener?.(
+        "Máy chưa có gói giọng đọc tiếng Trung (Google TTS). Mở Cài đặt → Cài gói giọng đọc tiếng Trung để bật âm thanh!"
+      );
+    }
+    if (
+      event === "done" ||
+      event === "error" ||
+      event === "stop" ||
+      event === "unavailable"
+    ) {
+      const resolve = pendingTtsResolvers.get(utteranceId);
+      if (resolve) {
+        pendingTtsResolvers.delete(utteranceId);
+        resolve();
+      }
+    }
+  };
+}
+
 export function stopSpeaking(): void {
   if (typeof window === "undefined") return;
   if (window.XiaoMeiAndroid?.stopSpeak) {
@@ -94,6 +135,11 @@ export function stopSpeaking(): void {
   if ("speechSynthesis" in window) {
     window.speechSynthesis.cancel();
   }
+  // Immediately release any awaiting voice-call promises so interrupt/pause is 0ms
+  for (const [, resolve] of pendingTtsResolvers) {
+    resolve();
+  }
+  pendingTtsResolvers.clear();
 }
 
 export function speakChinese(
@@ -105,12 +151,22 @@ export function speakChinese(
 
   const clampedRate = Math.min(1.4, Math.max(0.55, rate));
 
+  if (window.XiaoMeiAndroid?.speakWithId) {
+    ensureTtsListener();
+    const id = `tap_${Date.now()}`;
+    window.XiaoMeiAndroid.speakWithId(id, text, accent, clampedRate, false);
+    return;
+  }
+
   if (window.XiaoMeiAndroid?.speak) {
     window.XiaoMeiAndroid.speak(text, accent, clampedRate);
     return;
   }
 
-  if (!("speechSynthesis" in window)) return;
+  if (!("speechSynthesis" in window)) {
+    ttsWarningListener?.("Thiết bị hiện tại chưa hỗ trợ phát âm thanh TTS.");
+    return;
+  }
 
   window.speechSynthesis.cancel();
   const utterance = new SpeechSynthesisUtterance(text);
@@ -132,29 +188,6 @@ export function speakChinese(
   window.speechSynthesis.speak(utterance);
 }
 
-// ---------- Promise-based TTS for Continuous Hands-Free Voice Loop ----------
-
-const pendingTtsResolvers = new Map<string, () => void>();
-let ttsListenerRegistered = false;
-
-function ensureTtsListener() {
-  if (ttsListenerRegistered || typeof window === "undefined") return;
-  ttsListenerRegistered = true;
-  window.__xmNativeTtsEvent = (utteranceId: string, event: string) => {
-    if (event === "done" || event === "error" || event === "stop") {
-      const resolve = pendingTtsResolvers.get(utteranceId);
-      if (resolve) {
-        pendingTtsResolvers.delete(utteranceId);
-        resolve();
-      }
-    }
-  };
-}
-
-/**
- * Speaks Traditional Chinese and resolves cleanly at the exact moment speech finishes
- * (or is interrupted via stopSpeaking).
- */
 export function speakChineseAsync(
   text: string,
   accent: VoiceAccent = "zh-TW",
@@ -167,7 +200,6 @@ export function speakChineseAsync(
   const clampedRate = Math.min(1.4, Math.max(0.55, rate));
   const estimatedMs = Math.max(2500, Math.min(28000, text.length * 360));
 
-  // Native Android TextToSpeech with UtteranceProgressListener
   if (window.XiaoMeiAndroid?.speakWithId) {
     ensureTtsListener();
     const id = `utt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -186,7 +218,6 @@ export function speakChineseAsync(
     });
   }
 
-  // Browser Web Speech Synthesis
   if (!("speechSynthesis" in window)) {
     return Promise.resolve();
   }
@@ -224,7 +255,7 @@ export function speakChineseAsync(
   });
 }
 
-// ---------- Single-Turn & Continuous Background Speech Recognition ----------
+// ---------- Single-Turn & Continuous Speech Recognition ----------
 
 interface SpeechRecognitionEventLike {
   results: {
@@ -263,9 +294,6 @@ export function isSpeechRecognitionSupported(): boolean {
   return Boolean(w.SpeechRecognition || w.webkitSpeechRecognition);
 }
 
-/**
- * Single-turn dictation for the standard text composer microphone button.
- */
 export function startChineseDictation(params: {
   accent: VoiceAccent;
   onTranscript: (text: string, isFinal: boolean) => void;
@@ -275,7 +303,10 @@ export function startChineseDictation(params: {
   if (typeof window === "undefined") return null;
 
   if (window.XiaoMeiAndroid?.startVoiceInput) {
+    let closed = false;
     window.__xmNativeVoiceResult = (textB64: string, errorB64: string) => {
+      if (closed) return;
+      closed = true;
       const err = decodeBase64Utf8(errorB64);
       const txt = decodeBase64Utf8(textB64);
       if (err) {
@@ -287,7 +318,10 @@ export function startChineseDictation(params: {
     };
     window.XiaoMeiAndroid.startVoiceInput(params.accent);
     return () => {
-      params.onEnd();
+      if (!closed) {
+        closed = true;
+        params.onEnd();
+      }
     };
   }
 
@@ -345,11 +379,6 @@ export function startChineseDictation(params: {
   };
 }
 
-/**
- * Hands-free continuous turn listener:
- * - On Android APK: uses background native SpeechRecognizer (zero popup!) with live partial results & RMS.
- * - On Web: uses Web SpeechRecognition with automatic silence finalization.
- */
 export function startContinuousVoiceTurn(params: {
   accent: VoiceAccent;
   onReady?: () => void;
@@ -361,7 +390,6 @@ export function startContinuousVoiceTurn(params: {
 }): () => void {
   if (typeof window === "undefined") return () => {};
 
-  // Native Android background SpeechRecognizer (silent, no modal popup!)
   if (window.XiaoMeiAndroid?.startContinuousListen) {
     let stopped = false;
 
@@ -403,7 +431,6 @@ export function startContinuousVoiceTurn(params: {
     };
   }
 
-  // Web SpeechRecognition fallback for Web / PWA
   const w = window as unknown as {
     SpeechRecognition?: SpeechRecognitionCtor;
     webkitSpeechRecognition?: SpeechRecognitionCtor;

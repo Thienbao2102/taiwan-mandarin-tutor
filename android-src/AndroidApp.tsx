@@ -1,21 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  BookOpen,
   CheckCircle2,
-  ClipboardCheck,
-  Compass,
   Flag,
   KeyRound,
-  Languages,
   Lightbulb,
   Loader2,
-  MessageCircle,
   Mic,
   MicOff,
   PhoneCall,
-  RotateCcw,
   Send,
-  Settings,
   ThumbsUp,
   Volume2,
 } from "lucide-react";
@@ -25,6 +18,8 @@ import { enforceTaiwanTraditional } from "@/lib/chinese/taiwan-guard";
 import { calculateNextSrsState, type SrsRating } from "@/lib/tutor/srs";
 import {
   getAndroidBridge,
+  openAndroidTtsSettings,
+  setTtsWarningListener,
   speakChinese,
   startChineseDictation,
 } from "@/lib/speech/web-speech";
@@ -38,6 +33,10 @@ import { ScenariosView } from "@/components/ScenariosView";
 import { FlashcardsView } from "@/components/FlashcardsView";
 import { SessionSummaryModal } from "@/components/SessionSummaryModal";
 import { VoiceCallOverlay } from "@/components/VoiceCallOverlay";
+import {
+  AssistiveHomeMenu,
+  type AppNavTab,
+} from "@/components/AssistiveHomeMenu";
 import { AndroidSettingsModal } from "./AndroidSettingsModal";
 import {
   analyzeTurnMobile,
@@ -61,8 +60,6 @@ import type {
   Scenario,
   SessionSummary,
 } from "@/types/tutor";
-
-type NavTab = "chat" | "scenarios" | "flashcards";
 
 const STORAGE_KEYS = {
   profile: "xiaomei_apk_profile_v1",
@@ -155,7 +152,9 @@ function loadJson<T>(key: string, fallback: T): T {
 }
 
 export function AndroidApp() {
-  const [activeTab, setActiveTab] = useState<NavTab>("chat");
+  const [activeTab, setActiveTab] = useState<AppNavTab>("chat");
+  const [homeMenuOpen, setHomeMenuOpen] = useState(false);
+
   const [omniSettings, setOmniSettings] = useState<MobileOmniRouteSettings>(() =>
     loadOmniRouteSettings()
   );
@@ -208,7 +207,40 @@ export function AndroidApp() {
   const [activeSummaryModal, setActiveSummaryModal] =
     useState<SessionSummary | null>(null);
 
+  // Global toast so EVERY button click produces immediate, clear feedback
+  const [toast, setToast] = useState<{
+    text: string;
+    actionLabel?: string;
+    onAction?: () => void;
+  } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+
+  const showToast = useCallback(
+    (text: string, actionLabel?: string, onAction?: () => void) => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      setToast({ text, actionLabel, onAction });
+      toastTimerRef.current = window.setTimeout(() => {
+        setToast(null);
+        toastTimerRef.current = null;
+      }, actionLabel ? 5000 : 2400);
+    },
+    []
+  );
+
+  useEffect(() => {
+    setTtsWarningListener((msg) => {
+      showToast(
+        msg,
+        getAndroidBridge() ? "Cài giọng" : undefined,
+        getAndroidBridge() ? () => openAndroidTtsSettings() : undefined
+      );
+    });
+    return () => setTtsWarningListener(null);
+  }, [showToast]);
 
   const activeSession = useMemo(() => {
     return (
@@ -273,6 +305,10 @@ export function AndroidApp() {
         setLookupState({ open: false, loading: false, word: "", result: null });
         return true;
       }
+      if (homeMenuOpen) {
+        setHomeMenuOpen(false);
+        return true;
+      }
       if (voiceCallOpen) {
         setVoiceCallOpen(false);
         return true;
@@ -294,7 +330,14 @@ export function AndroidApp() {
     return () => {
       window.__xmHandleBack = undefined;
     };
-  }, [lookupState.open, voiceCallOpen, settingsOpen, activeSummaryModal, activeTab]);
+  }, [
+    lookupState.open,
+    homeMenuOpen,
+    voiceCallOpen,
+    settingsOpen,
+    activeSummaryModal,
+    activeTab,
+  ]);
 
   const haptic = () => getAndroidBridge()?.vibrateLight();
 
@@ -311,6 +354,7 @@ export function AndroidApp() {
     saveOmniRouteSettings(next);
     setOmniSettings(next);
     haptic();
+    showToast("Đã lưu cấu hình OmniRoute!");
   };
 
   const handleSaveFlashcard = useCallback(
@@ -349,8 +393,9 @@ export function AndroidApp() {
       });
       setNowMs(Date.now());
       haptic();
+      showToast(`Đã lưu 「${cleanHanzi}」 vào Flashcard SRS`);
     },
-    []
+    [showToast]
   );
 
   const handleReviewCard = (cardId: string, rating: SrsRating) => {
@@ -374,9 +419,10 @@ export function AndroidApp() {
       { id: makeId("mem"), memoryType, content, createdAt: new Date().toISOString() },
       ...prev.slice(0, 24),
     ]);
+    showToast("Tiểu Mỹ đã ghi nhớ thông tin mới!");
   };
 
-  const handleSelectScenario = (scenario: Scenario) => {
+  const handleSelectScenario = (scenario: Scenario, isReset = false) => {
     haptic();
     const newSess = createInitialSession(scenario);
     setSessions((prev) => [newSess, ...prev]);
@@ -384,6 +430,11 @@ export function AndroidApp() {
     setHints([]);
     setStreamError(null);
     setActiveTab("chat");
+    showToast(
+      isReset
+        ? `Đã làm mới: ${scenario.titleVi}`
+        : `Bắt đầu kịch bản: ${scenario.titleVi}`
+    );
   };
 
   const handleCharacterClick = async (
@@ -393,13 +444,30 @@ export function AndroidApp() {
   ) => {
     haptic();
     setLookupState({ open: true, loading: true, word: char, result: null });
-    const entry = await lookupWordMobile({
-      settings: omniSettings,
-      char,
-      index,
-      contextSentence: fullText,
-    });
-    setLookupState({ open: true, loading: false, word: entry.hanzi, result: entry });
+    try {
+      const entry = await lookupWordMobile({
+        settings: omniSettings,
+        char,
+        index,
+        contextSentence: fullText,
+      });
+      setLookupState({ open: true, loading: false, word: entry.hanzi, result: entry });
+    } catch {
+      const ph = getPinyinAndZhuyin(char);
+      setLookupState({
+        open: true,
+        loading: false,
+        word: char,
+        result: {
+          hanzi: char,
+          pinyin: ph.pinyin,
+          zhuyin: ph.zhuyin,
+          meaningVi: "Chữ Phồn thể trong ngữ cảnh câu.",
+          partOfSpeech: "Chữ Hán",
+          example: fullText,
+        },
+      });
+    }
   };
 
   const handleSendMessage = async (
@@ -483,90 +551,121 @@ export function AndroidApp() {
         }));
       });
 
-    // 2. Native Android SSE streaming reply from OmniRoute
-    const result = await streamTutorChatMobile({
-      settings: omniSettings,
-      scenario: activeScenario,
-      tocflLevel: profile.tocflLevel,
-      learnerName: profile.displayName,
-      messages: historyForApi,
-      memories: memories.slice(0, 8),
-      completedMissionIds: activeSession.missionsCompleted,
-      onDelta: (traditionalSoFar) => {
+    // 2. Native Android SSE streaming reply from OmniRoute (always clears isStreaming in finally)
+    try {
+      const result = await streamTutorChatMobile({
+        settings: omniSettings,
+        scenario: activeScenario,
+        tocflLevel: profile.tocflLevel,
+        learnerName: profile.displayName,
+        messages: historyForApi,
+        memories: memories.slice(0, 8),
+        completedMissionIds: activeSession.missionsCompleted,
+        onDelta: (traditionalSoFar) => {
+          updateActiveSession((sess) => ({
+            ...sess,
+            messages: sess.messages.map((m) =>
+              m.id === assistantMsgId
+                ? { ...m, contentTraditional: traditionalSoFar }
+                : m
+            ),
+          }));
+        },
+      });
+
+      if (result.error) {
+        setStreamError(result.error);
         updateActiveSession((sess) => ({
           ...sess,
+          messages: sess.messages.filter((m) => m.id !== assistantMsgId),
+        }));
+      } else {
+        updateActiveSession((sess) => ({
+          ...sess,
+          updatedAt: new Date().toISOString(),
           messages: sess.messages.map((m) =>
             m.id === assistantMsgId
-              ? { ...m, contentTraditional: traditionalSoFar }
+              ? {
+                  ...m,
+                  contentTraditional: result.traditional,
+                  translationVi: result.translationVi,
+                }
               : m
           ),
         }));
-      },
-    });
+        setProfile((prev) => ({ ...prev, xpPoints: prev.xpPoints + 10 }));
+      }
 
-    if (result.error) {
-      setStreamError(result.error);
+      return {
+        traditional: result.traditional,
+        translationVi: result.translationVi,
+        error: result.error,
+      };
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Lỗi kết nối mạng tới OmniRoute.";
+      setStreamError(msg);
       updateActiveSession((sess) => ({
         ...sess,
         messages: sess.messages.filter((m) => m.id !== assistantMsgId),
       }));
-    } else {
-      updateActiveSession((sess) => ({
-        ...sess,
-        updatedAt: new Date().toISOString(),
-        messages: sess.messages.map((m) =>
-          m.id === assistantMsgId
-            ? {
-                ...m,
-                contentTraditional: result.traditional,
-                translationVi: result.translationVi,
-              }
-            : m
-        ),
-      }));
-      setProfile((prev) => ({ ...prev, xpPoints: prev.xpPoints + 10 }));
+      return { traditional: "", error: msg };
+    } finally {
+      setIsStreaming(false);
     }
-
-    setIsStreaming(false);
-    return {
-      traditional: result.traditional,
-      translationVi: result.translationVi,
-      error: result.error,
-    };
   };
 
   const handleFetchHints = async () => {
     if (loadingHints) return;
     haptic();
+    if (hints.length > 0) {
+      setHints([]);
+      return;
+    }
     setLoadingHints(true);
-    const list = await fetchHintsMobile({
-      settings: omniSettings,
-      scenario: activeScenario,
-      tocflLevel: profile.tocflLevel,
-      recentHistory: activeSession.messages.slice(-5).map((m) => ({
-        role: m.role,
-        content: m.contentTraditional,
-      })),
-    });
-    setHints(list);
-    setLoadingHints(false);
+    try {
+      const list = await fetchHintsMobile({
+        settings: omniSettings,
+        scenario: activeScenario,
+        tocflLevel: profile.tocflLevel,
+        recentHistory: activeSession.messages.slice(-5).map((m) => ({
+          role: m.role,
+          content: m.contentTraditional,
+        })),
+      });
+      setHints(list);
+    } catch {
+      showToast("Chưa tải được gợi ý, hãy thử lại nhé.");
+    } finally {
+      setLoadingHints(false);
+    }
   };
 
   const handleSummarize = async () => {
-    if (summarizing || activeSession.messages.length < 2) return;
+    if (summarizing) return;
+    if (activeSession.messages.length < 2) {
+      showToast("Hãy nhắn ít nhất 1 câu với Tiểu Mỹ trước khi tổng kết phiên nhé!");
+      return;
+    }
     haptic();
     setSummarizing(true);
-    const summary = await summarizeSessionMobile({
-      settings: omniSettings,
-      scenario: activeScenario,
-      transcript: activeSession.messages.map((m) => ({
-        role: m.role,
-        content: m.contentTraditional,
-      })),
-    });
-    updateActiveSession((sess) => ({ ...sess, summary }));
-    setActiveSummaryModal(summary);
-    setSummarizing(false);
+    showToast("Đang tổng kết phiên hội thoại...");
+    try {
+      const summary = await summarizeSessionMobile({
+        settings: omniSettings,
+        scenario: activeScenario,
+        transcript: activeSession.messages.map((m) => ({
+          role: m.role,
+          content: m.contentTraditional,
+        })),
+      });
+      updateActiveSession((sess) => ({ ...sess, summary }));
+      setActiveSummaryModal(summary);
+    } catch {
+      showToast("Không tổng kết được phiên học, hãy thử lại.");
+    } finally {
+      setSummarizing(false);
+    }
   };
 
   const handleSaveSummaryAndClose = () => {
@@ -583,6 +682,7 @@ export function AndroidApp() {
       });
     }
     setActiveSummaryModal(null);
+    showToast("Đã lưu tóm tắt vào Trí nhớ & Flashcard SRS!");
   };
 
   const handleToggleVoice = () => {
@@ -607,6 +707,7 @@ export function AndroidApp() {
       },
       onError: (msg) => {
         setSpeechError(msg);
+        showToast(msg);
         setIsListening(false);
         stopDictationRef.current = null;
       },
@@ -618,6 +719,20 @@ export function AndroidApp() {
     const order: PhoneticMode[] = ["pinyin", "zhuyin", "none"];
     const next = order[(order.indexOf(profile.phoneticMode) + 1) % order.length];
     setProfile((prev) => ({ ...prev, phoneticMode: next }));
+    showToast(
+      next === "pinyin"
+        ? "Phiên âm: Pinyin"
+        : next === "zhuyin"
+        ? "Phiên âm: Zhuyin (注音符號)"
+        : "Đã ẩn phiên âm (luyện đọc chữ Phồn thể)"
+    );
+  };
+
+  const toggleAutoTranslate = () => {
+    haptic();
+    const next = !profile.autoTranslate;
+    setProfile((prev) => ({ ...prev, autoTranslate: next }));
+    showToast(next ? "Đã bật dịch tiếng Việt" : "Đã ẩn dịch tiếng Việt");
   };
 
   const handleRateMessage = (msgId: string, rating: MessageRating) => {
@@ -628,30 +743,58 @@ export function AndroidApp() {
         m.id === msgId ? { ...m, userRating: rating } : m
       ),
     }));
+    showToast(
+      rating === "helpful"
+        ? "Cảm ơn bạn đã đánh giá hữu ích!"
+        : "Đã ghi nhận góp ý về độ tự nhiên tiếng Đài!"
+    );
   };
 
   const keyMissing = !omniSettings.apiKey.trim();
 
   return (
-    <div className="flex h-full w-full flex-col bg-[#FBF8F3] text-[#1E1B18]">
-      {/* Main Screen Area */}
+    <div className="fixed inset-0 flex flex-col bg-[#FBF8F3] text-[#1E1B18]">
+      {/* Global Toast Pill */}
+      {toast && (
+        <div className="pointer-events-none fixed inset-x-4 top-3 z-[70] flex justify-center">
+          <div className="pointer-events-auto flex max-w-md items-center gap-2.5 rounded-2xl bg-[#1E1B18]/94 px-4 py-2.5 text-xs font-medium text-[#FBF8F3] shadow-[0_10px_28px_rgba(0,0,0,0.28)] backdrop-blur-md">
+            <span className="leading-snug">{toast.text}</span>
+            {toast.actionLabel && toast.onAction && (
+              <button
+                type="button"
+                onClick={() => {
+                  toast.onAction?.();
+                  setToast(null);
+                }}
+                className="shrink-0 rounded-lg bg-[#C2412D] px-2.5 py-1 text-[11px] font-bold text-white cursor-pointer"
+              >
+                {toast.actionLabel}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Main Screen Area (100% height — no cluttered bottom bar!) */}
       <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {activeTab === "scenarios" && (
-          <div className="flex-1 overflow-y-auto pb-4">
+          <div className="flex-1 overflow-y-auto pb-24">
             <ScenariosView
               activeScenarioId={activeScenario.id}
               recentSessions={sessions}
-              onSelectScenario={handleSelectScenario}
+              onSelectScenario={(s) => handleSelectScenario(s, false)}
               onResumeSession={(sess) => {
+                haptic();
                 setActiveSessionId(sess.id);
                 setActiveTab("chat");
+                showToast(`Tiếp tục: ${sess.title}`);
               }}
             />
           </div>
         )}
 
         {activeTab === "flashcards" && (
-          <div className="flex-1 overflow-y-auto pb-4">
+          <div className="flex-1 overflow-y-auto pb-24">
             <FlashcardsView
               flashcards={flashcards}
               memories={memories}
@@ -659,22 +802,26 @@ export function AndroidApp() {
               accent={profile.voiceAccent}
               speed={profile.voiceSpeed}
               onReviewCard={handleReviewCard}
-              onDeleteCard={(id) =>
-                setFlashcards((prev) => prev.filter((c) => c.id !== id))
-              }
+              onDeleteCard={(id) => {
+                haptic();
+                setFlashcards((prev) => prev.filter((c) => c.id !== id));
+                showToast("Đã xóa thẻ Flashcard");
+              }}
               onAddMemory={handleAddMemory}
-              onDeleteMemory={(id) =>
-                setMemories((prev) => prev.filter((m) => m.id !== id))
-              }
+              onDeleteMemory={(id) => {
+                haptic();
+                setMemories((prev) => prev.filter((m) => m.id !== id));
+                showToast("Đã xóa ghi nhớ");
+              }}
             />
           </div>
         )}
 
         {activeTab === "chat" && (
           <div className="flex min-h-0 flex-1 flex-col">
-            {/* Compact Mobile Top Bar */}
-            <header className="shrink-0 border-b border-[#E6DDD0] bg-[#FBF8F3] px-3.5 py-2.5">
-              <div className="flex items-center justify-between gap-2">
+            {/* Ultra-Clean Minimalist Header */}
+            <header className="shrink-0 border-b border-[#E6DDD0] bg-[#FBF8F3] px-4 py-2.5">
+              <div className="flex items-center justify-between gap-2.5">
                 <div className="flex min-w-0 items-center gap-2.5">
                   <div className="h-9 w-9 shrink-0 overflow-hidden rounded-full border border-[#DFD5C5]">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -690,92 +837,24 @@ export function AndroidApp() {
                     </h1>
                     <p className="truncate font-tc text-[11px] text-[#6E6358]">
                       {activeScenario.locationTraditional} ·{" "}
-                      {keyMissing ? "Xem trước" : `OmniRoute (${omniSettings.model})`}
+                      {keyMissing ? "Chế độ xem trước" : `OmniRoute (${omniSettings.model})`}
                     </p>
                   </div>
                 </div>
 
-                <div className="flex shrink-0 items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      haptic();
-                      setVoiceCallOpen(true);
-                    }}
-                    aria-label="Mở chế độ đối thoại liên tục"
-                    className="inline-flex items-center gap-1 rounded-xl bg-[#2B6B57] px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-xs active:bg-[#215343]"
-                  >
-                    <PhoneCall className="h-3.5 w-3.5" />
-                    <span>Gọi</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={cyclePhonetic}
-                    className="rounded-xl border border-[#DFD5C5] bg-white px-2 py-1.5 text-[11px] font-semibold text-[#1E1B18]"
-                  >
-                    {profile.phoneticMode === "pinyin"
-                      ? "Pinyin"
-                      : profile.phoneticMode === "zhuyin"
-                      ? "注音"
-                      : "Ẩn"}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setProfile((prev) => ({
-                        ...prev,
-                        autoTranslate: !prev.autoTranslate,
-                      }))
-                    }
-                    aria-label="Bật tắt dịch Việt"
-                    className={`rounded-xl border p-1.5 ${
-                      profile.autoTranslate
-                        ? "border-[#2B6B57]/40 bg-[#F4F8F6] text-[#2B6B57]"
-                        : "border-[#DFD5C5] bg-white text-[#6E6358]"
-                    }`}
-                  >
-                    <Languages className="h-4 w-4" />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleSummarize}
-                    disabled={summarizing || activeSession.messages.length < 2}
-                    aria-label="Tổng kết phiên"
-                    className="rounded-xl bg-[#1E1B18] p-1.5 text-white disabled:opacity-35"
-                  >
-                    {summarizing ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <ClipboardCheck className="h-4 w-4" />
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleSelectScenario(activeScenario)}
-                    aria-label="Học lại từ đầu"
-                    className="rounded-xl border border-[#DFD5C5] bg-white p-1.5 text-[#6E6358]"
-                  >
-                    <RotateCcw className="h-4 w-4" />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setSettingsOpen(true)}
-                    aria-label="Cài đặt OmniRoute"
-                    className="relative rounded-xl border border-[#DFD5C5] bg-white p-1.5 text-[#1E1B18]"
-                  >
-                    <Settings className="h-4 w-4" />
-                    <span
-                      className={`absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-white ${
-                        keyMissing ? "bg-[#C4842E]" : "bg-[#2B6B57]"
-                      }`}
-                    />
-                  </button>
-                </div>
+                {/* Single Clean Primary Call Shortcut — all other features live in the iPhone Home Menu */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptic();
+                    setVoiceCallOpen(true);
+                  }}
+                  aria-label="Mở chế độ đối thoại liên tục"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#2B6B57] px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs active:bg-[#215343] cursor-pointer"
+                >
+                  <PhoneCall className="h-3.5 w-3.5" />
+                  <span>Đối thoại</span>
+                </button>
               </div>
 
               {/* Mission Pills */}
@@ -805,11 +884,11 @@ export function AndroidApp() {
                 <button
                   type="button"
                   onClick={() => setSettingsOpen(true)}
-                  className="mt-2 flex w-full items-center justify-between gap-2 rounded-xl bg-[#FDF6EB] px-3 py-2 text-left text-[11px] text-[#8C5B18]"
+                  className="mt-2 flex w-full items-center justify-between gap-2 rounded-xl bg-[#FDF6EB] px-3 py-2 text-left text-[11px] text-[#8C5B18] cursor-pointer"
                 >
                   <span className="flex items-center gap-1.5 font-medium">
                     <KeyRound className="h-3.5 w-3.5 shrink-0 text-[#C2412D]" />
-                    Chạm vào đây để dán OmniRoute API Key và bật AI thật
+                    Chạm để dán OmniRoute API Key và bật AI thật
                   </span>
                   <span className="shrink-0 font-bold text-[#C2412D]">Cài đặt →</span>
                 </button>
@@ -818,7 +897,7 @@ export function AndroidApp() {
 
             {/* Chat Scroll Area */}
             <div className="flex-1 overflow-y-auto px-3.5 py-4">
-              <div className="flex flex-col gap-4">
+              <div className="flex flex-col gap-4 pb-10">
                 {activeSession.messages.map((msg) => {
                   const isUser = msg.role === "user";
                   const showVi =
@@ -867,28 +946,30 @@ export function AndroidApp() {
                             <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-[#F7F2E8] pt-1.5 text-[11px] text-[#8B7F71]">
                               <button
                                 type="button"
-                                onClick={() =>
+                                onClick={() => {
+                                  haptic();
                                   speakChinese(
                                     msg.contentTraditional,
                                     profile.voiceAccent,
                                     profile.voiceSpeed
-                                  )
-                                }
-                                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 font-medium text-[#5B5147] active:bg-[#F3EDE2]"
+                                  );
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 font-medium text-[#5B5147] active:bg-[#F3EDE2] cursor-pointer"
                               >
                                 <Volume2 className="h-3.5 w-3.5 text-[#C2412D]" />
                                 Nghe
                               </button>
                               <button
                                 type="button"
-                                onClick={() =>
+                                onClick={() => {
+                                  haptic();
                                   speakChinese(
                                     msg.contentTraditional,
                                     profile.voiceAccent,
                                     0.68
-                                  )
-                                }
-                                className="rounded-lg px-2 py-1 font-medium active:bg-[#F3EDE2]"
+                                  );
+                                }}
+                                className="rounded-lg px-2 py-1 font-medium active:bg-[#F3EDE2] cursor-pointer"
                               >
                                 Chậm
                               </button>
@@ -903,7 +984,7 @@ export function AndroidApp() {
                                       return next;
                                     })
                                   }
-                                  className="rounded-lg px-2 py-1 font-medium active:bg-[#F3EDE2]"
+                                  className="rounded-lg px-2 py-1 font-medium active:bg-[#F3EDE2] cursor-pointer"
                                 >
                                   {showVi ? "Ẩn dịch" : "Dịch"}
                                 </button>
@@ -912,26 +993,28 @@ export function AndroidApp() {
                                 <button
                                   type="button"
                                   onClick={() => handleRateMessage(msg.id, "helpful")}
-                                  className={`rounded-md p-1 ${
+                                  aria-label="Phản hồi hay"
+                                  className={`rounded-md p-1.5 cursor-pointer ${
                                     msg.userRating === "helpful"
                                       ? "bg-[#2B6B57]/12 text-[#2B6B57]"
                                       : ""
                                   }`}
                                 >
-                                  <ThumbsUp className="h-3 w-3" />
+                                  <ThumbsUp className="h-3.5 w-3.5" />
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() =>
                                     handleRateMessage(msg.id, "not_taiwanese")
                                   }
-                                  className={`rounded-md p-1 ${
+                                  aria-label="Góp ý chưa tự nhiên"
+                                  className={`rounded-md p-1.5 cursor-pointer ${
                                     msg.userRating === "not_taiwanese"
                                       ? "bg-[#C2412D]/12 text-[#C2412D]"
                                       : ""
                                   }`}
                                 >
-                                  <Flag className="h-3 w-3" />
+                                  <Flag className="h-3.5 w-3.5" />
                                 </button>
                               </div>
                             </div>
@@ -975,7 +1058,7 @@ export function AndroidApp() {
               </div>
             </div>
 
-            {/* Composer */}
+            {/* Clean Bottom Composer */}
             <div className="shrink-0 border-t border-[#E6DDD0] bg-[#FBF8F3] px-3 py-2.5">
               {hints.length > 0 && (
                 <div className="mb-2 flex gap-2 overflow-x-auto pb-1">
@@ -984,7 +1067,7 @@ export function AndroidApp() {
                       key={i}
                       type="button"
                       onClick={() => handleSendMessage(h.traditional)}
-                      className="shrink-0 rounded-2xl border border-[#DFD5C5] bg-white px-3 py-2 text-left active:border-[#C2412D]"
+                      className="shrink-0 rounded-2xl border border-[#DFD5C5] bg-white px-3 py-2 text-left active:border-[#C2412D] cursor-pointer"
                     >
                       <div className="font-tc text-xs font-semibold text-[#1E1B18]">
                         {h.traditional}
@@ -1005,7 +1088,7 @@ export function AndroidApp() {
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  handleSendMessage();
+                  void handleSendMessage();
                 }}
                 className="flex items-center gap-1.5"
               >
@@ -1014,7 +1097,11 @@ export function AndroidApp() {
                   onClick={handleFetchHints}
                   disabled={loadingHints || isStreaming}
                   aria-label="Gợi ý câu trả lời"
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-[#DFD5C5] bg-white text-[#C4842E] disabled:opacity-40"
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border disabled:opacity-40 cursor-pointer ${
+                    hints.length > 0
+                      ? "border-[#C4842E] bg-[#FDF6EB] text-[#8C5B18]"
+                      : "border-[#DFD5C5] bg-white text-[#C4842E]"
+                  }`}
                 >
                   {loadingHints ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
@@ -1027,7 +1114,7 @@ export function AndroidApp() {
                   type="button"
                   onClick={handleToggleVoice}
                   aria-label="Nói tiếng Trung"
-                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border ${
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border cursor-pointer ${
                     isListening
                       ? "border-[#C2412D] bg-[#C2412D] text-white"
                       : "border-[#DFD5C5] bg-white text-[#5B5147]"
@@ -1053,7 +1140,7 @@ export function AndroidApp() {
                   type="submit"
                   disabled={!inputValue.trim() || isStreaming}
                   aria-label="Gửi"
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#C2412D] text-white disabled:opacity-40"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#C2412D] text-white disabled:opacity-40 cursor-pointer"
                 >
                   {isStreaming ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
@@ -1067,48 +1154,28 @@ export function AndroidApp() {
         )}
       </main>
 
-      {/* Bottom Tab Navigation */}
-      <nav
-        aria-label="Điều hướng ứng dụng"
-        className="flex shrink-0 items-center justify-around border-t border-[#E6DDD0] bg-white px-2 py-2"
-      >
-        {(
-          [
-            { id: "chat", label: "Trò chuyện", icon: MessageCircle },
-            { id: "scenarios", label: "Kịch bản", icon: Compass },
-            {
-              id: "flashcards",
-              label: "Flashcards",
-              icon: BookOpen,
-              badge: dueCount > 0 ? dueCount : undefined,
-            },
-          ] as const
-        ).map((item) => {
-          const Icon = item.icon;
-          const active = activeTab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => {
-                haptic();
-                setActiveTab(item.id);
-              }}
-              className={`relative flex flex-col items-center gap-0.5 rounded-xl px-5 py-1 text-[11px] font-semibold ${
-                active ? "text-[#C2412D]" : "text-[#6E6358]"
-              }`}
-            >
-              <Icon className="h-4 w-4" />
-              <span>{item.label}</span>
-              {"badge" in item && item.badge ? (
-                <span className="absolute right-2.5 top-0 rounded-full bg-[#C2412D] px-1.5 text-[9px] font-bold text-white">
-                  {item.badge}
-                </span>
-              ) : null}
-            </button>
-          );
-        })}
-      </nav>
+      {/* Draggable iPhone AssistiveTouch-Style Floating Home Menu */}
+      {!voiceCallOpen && (
+        <AssistiveHomeMenu
+          open={homeMenuOpen}
+          onOpenChange={setHomeMenuOpen}
+          activeTab={activeTab}
+          phoneticMode={profile.phoneticMode}
+          autoTranslate={profile.autoTranslate}
+          dueFlashcardCount={dueCount}
+          omniConfigured={!keyMissing}
+          omniModelLabel={omniSettings.model}
+          summarizing={summarizing}
+          avatarSrc="./images/tutor-xiaomei.jpg"
+          onSelectTab={(tab) => setActiveTab(tab)}
+          onStartVoiceCall={() => setVoiceCallOpen(true)}
+          onCyclePhonetic={cyclePhonetic}
+          onToggleTranslate={toggleAutoTranslate}
+          onSummarize={handleSummarize}
+          onResetScenario={() => handleSelectScenario(activeScenario, true)}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
+      )}
 
       {/* Popovers & Modals */}
       {lookupState.open && (
@@ -1156,12 +1223,7 @@ export function AndroidApp() {
           avatarSrc="./images/tutor-xiaomei.jpg"
           onSendVoiceTurn={(spoken) => handleSendMessage(spoken)}
           onCyclePhonetic={cyclePhonetic}
-          onToggleTranslation={() =>
-            setProfile((prev) => ({
-              ...prev,
-              autoTranslate: !prev.autoTranslate,
-            }))
-          }
+          onToggleTranslation={toggleAutoTranslate}
           onChangeSpeed={(speed) =>
             setProfile((prev) => ({ ...prev, voiceSpeed: speed }))
           }
