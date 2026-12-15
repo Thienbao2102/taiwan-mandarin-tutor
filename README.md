@@ -1,36 +1,45 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# 小美華語 (Xiǎoměi AI) — Ứng dụng Học Trò chuyện 1-vs-1 Tiếng Trung Phồn thể
 
-## Getting Started
+Ứng dụng web học hội thoại **Tiếng Trung Phồn thể chuẩn Đài Loan (繁體中文 / 台灣華語)** giống con người theo phong cách **Air Learn & Pingo**, kết nối **OmniRoute AI Gateway (`model: auto`)** và **Supabase (Auth + PostgreSQL + pgvector)**.
 
-First, run the development server:
+## Tính năng đã có ở MVP (V1)
+- **Hội thoại 1-vs-1 Streaming qua OmniRoute:** Hỗ trợ 6 kịch bản thực tế tại Đài Loan theo 3 cấp độ TOCFL (A / B / C), kèm Mission Checklist tự động tích hoàn thành.
+- **Lớp bảo vệ Tiếng Trung Phồn thể Đài Loan (`opencc-js` `s2twp` + từ điển Đài Loan):** Chống lệch chữ Giản thể / từ vựng Đại lục ngay cả khi OmniRoute tự động fallback qua nhiều model.
+- **Phiên âm linh hoạt:** Chuyển đổi tức thì giữa **Pinyin**, **Zhuyin (注音符號)** chuẩn Đài Loan và chế độ ẩn phiên âm.
+- **Chạm để tra từ (Tap-to-Lookup):** Chạm vào bất kỳ chữ Hán nào trong lời Tiểu Mỹ để tra nghĩa tiếng Việt, ghi chú cách dùng Đài Loan, nghe giọng mẫu và lưu ngay vào Flashcard SRS.
+- **Thẻ Sửa lỗi & Sắc thái Đài Loan (Inline Feedback):** Chạy song song sau mỗi câu học viên gửi — chấm điểm tự nhiên, gợi ý **cách người Đài hay nói (`地道說法`)**, nhận diện ý ngầm (`委婉語`), và hỗ trợ chêm tiếng Việt khi bí từ.
+- **Trí nhớ theo phiên & Dài hạn (Session Memory + Error Bank):** Tự động tóm tắt phiên học, tạo câu mở lời cho buổi sau, trích xuất Flashcard SM-2 SRS và đồng bộ qua Supabase RLS.
+- **Giọng nói Web Speech (`zh-TW` / `zh-CN`):** Nghe phát âm tốc độ tùy chỉnh + nút Đọc chậm + nhập liệu bằng giọng nói (Push-to-Talk).
+
+## Cấu hình & Chạy ứng dụng
+
+### 1. Biến môi trường (`.env.local`)
+Sao chép `.env.example` thành `.env.local` và điền `OMNIROUTE_API_KEY` (tạo trong **API Manager** trên trang Dashboard OmniRoute Railway của bạn):
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+OMNIROUTE_BASE_URL=https://omniroute-production-840d4e3e.up.railway.app/v1
+OMNIROUTE_API_KEY=<key_tu_omniroute_dashboard>
+OMNIROUTE_MODEL=auto
+
+NEXT_PUBLIC_SUPABASE_URL=https://keixexwjlcvkchqxugqf.supabase.co
+NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<supabase_publishable_key>
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+> **Bảo mật:** `OMNIROUTE_API_KEY` chỉ được dùng ở các Route Handlers phía server (`/api/*`), tuyệt đối không gửi xuống trình duyệt.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+### 2. Áp dụng Migration Database trên Supabase
+Chạy tệp SQL trong `supabase/migrations/20261215000001_initial_schema.sql` trên Supabase SQL Editor (hoặc qua `supabase db push`) để tạo các bảng:
+- `learner_profiles`
+- `chat_sessions`
+- `chat_messages`
+- `learner_memories` (có `pgvector` HNSW index & RPC `match_learner_memories`)
+- `flashcards` (kèm SM-2 SRS)
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Tất cả bảng đều bật **Row Level Security (RLS)** theo `auth.uid()`.
 
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+### 3. Khởi chạy
+```bash
+npm install
+npm run dev
+```
+Mở `http://localhost:3000`.
