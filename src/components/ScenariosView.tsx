@@ -46,7 +46,7 @@ export function ScenariosView({
       <div className="relative overflow-hidden rounded-3xl border border-[#E6DDD0] bg-[#1E1B18] text-white shadow-[0_14px_34px_rgba(30,27,24,0.1)]">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
-          src="/images/taipei-cafe.jpg"
+          src="./images/taipei-cafe.jpg"
           alt="Không gian quán ăn và phố đèn lồng Đài Bắc"
           className="h-44 w-full object-cover object-center opacity-55 sm:h-52"
         />

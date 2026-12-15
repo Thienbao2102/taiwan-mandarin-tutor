@@ -1,0 +1,62 @@
+@import "tailwindcss";
+@source "../src/components";
+@source "../android-src";
+
+:root {
+  --bg-paper: #fbf8f3;
+  --bg-surface: #ffffff;
+  --bg-linen: #f3ede2;
+  --ink-primary: #1e1b18;
+  --ink-secondary: #6e6358;
+  --border-sand: #e6ddd0;
+  --accent-seal: #c2412d;
+  --accent-jade: #2b6b57;
+  --accent-oolong: #c4842e;
+}
+
+* {
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-paper);
+  color: var(--ink-primary);
+  font-family: "Plus Jakarta Sans", "Roboto", "Noto Sans CJK TC", "Noto Sans TC", sans-serif;
+  overscroll-behavior: none;
+}
+
+.font-tc {
+  font-family: "Noto Sans CJK TC", "Noto Sans TC", "PingFang TC", sans-serif;
+}
+
+.font-tc-serif {
+  font-family: "Noto Serif CJK TC", "Noto Serif TC", "Droid Serif", Georgia, serif;
+}
+
+ruby.tc-ruby {
+  ruby-position: over;
+  ruby-align: center;
+}
+
+ruby.tc-ruby rt {
+  font-size: 0.62rem;
+  line-height: 1.15;
+  letter-spacing: 0.01em;
+  color: #7c7063;
+  user-select: none;
+  padding-bottom: 1px;
+}
+
+::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+::-webkit-scrollbar-thumb {
+  background: #dfd5c5;
+  border-radius: 9999px;
+}
