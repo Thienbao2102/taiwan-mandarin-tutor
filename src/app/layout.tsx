@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Plus_Jakarta_Sans, Noto_Sans_TC, Noto_Serif_TC } from "next/font/google";
 import "./globals.css";
 
@@ -20,10 +20,23 @@ const notoSerifTC = Noto_Serif_TC({
   weight: ["500", "700"],
 });
 
+export const viewport: Viewport = {
+  themeColor: "#C2412D",
+  width: "device-width",
+  initialScale: 1,
+  maximumScale: 1,
+  viewportFit: "cover",
+};
+
 export const metadata: Metadata = {
   title: "小美華語 · AI Trò chuyện 1-vs-1 Tiếng Trung Phồn thể",
   description:
     "Ứng dụng luyện hội thoại Tiếng Trung Phồn thể chuẩn Đài Loan (台灣華語) giống con người, kết nối OmniRoute AI Gateway & Supabase Memory.",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "小美華語",
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

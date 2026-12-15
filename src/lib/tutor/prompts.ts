@@ -103,9 +103,9 @@ Return a single valid JSON object with EXACTLY these keys:
   "score": integer from 1 to 100,
   "correctedTraditional": "The learner's sentence corrected into clean Taiwan Traditional Chinese (if they mixed Vietnamese, translate cleanly into Traditional Chinese). Keep same meaning.",
   "taiwanNaturalAlternative": "How a friendly Taiwanese local would say this even more naturally (using Taiwan phrasing/particles like 喔/啦/嗎/幫我...).",
-  "explanationVi": "Brief, encouraging explanation in Vietnamese (1-2 sentences) highlighting what was good and what to fix (grammar, word choice, or Taiwan vs Mainland wording).",
-  "grammarTip": "One concise actionable takeaway pattern in Vietnamese + Traditional Chinese (e.g. 'Cấu trúc 幫我 + Động từ giúp gọi món rất lịch sự ở Đài Loan').",
-  "implicitIntentNote": "Optional short note in Vietnamese ONLY if there is an implicit intent / politeness nuance (委婉語) worth knowing, otherwise empty string.",
+  "explanationVi": "MUST be written in natural Vietnamese (Tiếng Việt, 1-2 câu ngắn gọn, khích lệ). Highlight what was good and what to fix in grammar, word choice, or Taiwan vs Mainland phrasing.",
+  "grammarTip": "MUST be written in Vietnamese (Tiếng Việt) with inline Traditional Chinese example pattern (vd: 'Khi gọi món ở Đài Loan, thêm 「請問」 hoặc đuôi 「喔」 sẽ lịch sự và tự nhiên hơn').",
+  "implicitIntentNote": "MUST be written in Vietnamese (Tiếng Việt) ONLY if there is an implicit intent / politeness nuance (委婉語) worth knowing, otherwise empty string.",
   "extractedVocab": [
     { "hanzi": "2-4 char Traditional Chinese useful word from this turn", "meaningVi": "Vietnamese meaning", "example": "Short Traditional Chinese example" }
   ],
