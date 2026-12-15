@@ -75,7 +75,7 @@ export function AndroidSettingsModal({
             </h2>
             <p className="mt-0.5 flex items-center gap-1 text-[11px] text-[#8B7F71]">
               <Smartphone className="h-3 w-3" />
-              小美華語 Android v1.0.0 · Lưu cấu hình riêng trên máy
+              小美華語 Android v1.1.0 · Hỗ trợ đối thoại giọng nói liên tục
             </p>
           </div>
           <button

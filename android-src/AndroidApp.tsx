@@ -12,6 +12,7 @@ import {
   MessageCircle,
   Mic,
   MicOff,
+  PhoneCall,
   RotateCcw,
   Send,
   Settings,
@@ -36,6 +37,7 @@ import { GrammarFeedbackCard } from "@/components/GrammarFeedbackCard";
 import { ScenariosView } from "@/components/ScenariosView";
 import { FlashcardsView } from "@/components/FlashcardsView";
 import { SessionSummaryModal } from "@/components/SessionSummaryModal";
+import { VoiceCallOverlay } from "@/components/VoiceCallOverlay";
 import { AndroidSettingsModal } from "./AndroidSettingsModal";
 import {
   analyzeTurnMobile,
@@ -200,6 +202,7 @@ export function AndroidApp() {
   const [speechError, setSpeechError] = useState<string | null>(null);
   const stopDictationRef = useRef<(() => void) | null>(null);
 
+  const [voiceCallOpen, setVoiceCallOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [summarizing, setSummarizing] = useState(false);
   const [activeSummaryModal, setActiveSummaryModal] =
@@ -219,6 +222,22 @@ export function AndroidApp() {
     () => getScenarioById(activeSession.scenarioId),
     [activeSession.scenarioId]
   );
+
+  const latestAssistantMessage = useMemo(() => {
+    for (let i = activeSession.messages.length - 1; i >= 0; i--) {
+      const m = activeSession.messages[i];
+      if (m.role === "assistant" && m.contentTraditional) return m;
+    }
+    return null;
+  }, [activeSession.messages]);
+
+  const latestUserFeedback = useMemo(() => {
+    for (let i = activeSession.messages.length - 1; i >= 0; i--) {
+      const m = activeSession.messages[i];
+      if (m.role === "user" && m.feedback) return m.feedback;
+    }
+    return null;
+  }, [activeSession.messages]);
 
   const savedHanziSet = useMemo(
     () => new Set(flashcards.map((f) => f.hanzi)),
@@ -254,6 +273,10 @@ export function AndroidApp() {
         setLookupState({ open: false, loading: false, word: "", result: null });
         return true;
       }
+      if (voiceCallOpen) {
+        setVoiceCallOpen(false);
+        return true;
+      }
       if (settingsOpen) {
         setSettingsOpen(false);
         return true;
@@ -271,7 +294,7 @@ export function AndroidApp() {
     return () => {
       window.__xmHandleBack = undefined;
     };
-  }, [lookupState.open, settingsOpen, activeSummaryModal, activeTab]);
+  }, [lookupState.open, voiceCallOpen, settingsOpen, activeSummaryModal, activeTab]);
 
   const haptic = () => getAndroidBridge()?.vibrateLight();
 
@@ -379,9 +402,13 @@ export function AndroidApp() {
     setLookupState({ open: true, loading: false, word: entry.hanzi, result: entry });
   };
 
-  const handleSendMessage = async (overrideText?: string) => {
+  const handleSendMessage = async (
+    overrideText?: string
+  ): Promise<{ traditional: string; translationVi?: string; error?: string }> => {
     const text = (overrideText ?? inputValue).trim();
-    if (!text || isStreaming) return;
+    if (!text || isStreaming) {
+      return { traditional: "" };
+    }
 
     haptic();
     setInputValue("");
@@ -501,6 +528,11 @@ export function AndroidApp() {
     }
 
     setIsStreaming(false);
+    return {
+      traditional: result.traditional,
+      translationVi: result.translationVi,
+      error: result.error,
+    };
   };
 
   const handleFetchHints = async () => {
@@ -666,8 +698,21 @@ export function AndroidApp() {
                 <div className="flex shrink-0 items-center gap-1">
                   <button
                     type="button"
+                    onClick={() => {
+                      haptic();
+                      setVoiceCallOpen(true);
+                    }}
+                    aria-label="Mở chế độ đối thoại liên tục"
+                    className="inline-flex items-center gap-1 rounded-xl bg-[#2B6B57] px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-xs active:bg-[#215343]"
+                  >
+                    <PhoneCall className="h-3.5 w-3.5" />
+                    <span>Gọi</span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={cyclePhonetic}
-                    className="rounded-xl border border-[#DFD5C5] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#1E1B18]"
+                    className="rounded-xl border border-[#DFD5C5] bg-white px-2 py-1.5 text-[11px] font-semibold text-[#1E1B18]"
                   >
                     {profile.phoneticMode === "pinyin"
                       ? "Pinyin"
@@ -1096,6 +1141,32 @@ export function AndroidApp() {
           summary={activeSummaryModal}
           onSaveAllAndClose={handleSaveSummaryAndClose}
           onClose={() => setActiveSummaryModal(null)}
+        />
+      )}
+
+      {voiceCallOpen && (
+        <VoiceCallOverlay
+          scenario={activeScenario}
+          latestAssistantMessage={latestAssistantMessage}
+          latestUserFeedback={latestUserFeedback}
+          phoneticMode={profile.phoneticMode}
+          voiceAccent={profile.voiceAccent}
+          voiceSpeed={profile.voiceSpeed}
+          showTranslation={profile.autoTranslate}
+          avatarSrc="./images/tutor-xiaomei.jpg"
+          onSendVoiceTurn={(spoken) => handleSendMessage(spoken)}
+          onCyclePhonetic={cyclePhonetic}
+          onToggleTranslation={() =>
+            setProfile((prev) => ({
+              ...prev,
+              autoTranslate: !prev.autoTranslate,
+            }))
+          }
+          onChangeSpeed={(speed) =>
+            setProfile((prev) => ({ ...prev, voiceSpeed: speed }))
+          }
+          onCharacterClick={handleCharacterClick}
+          onClose={() => setVoiceCallOpen(false)}
         />
       )}
 

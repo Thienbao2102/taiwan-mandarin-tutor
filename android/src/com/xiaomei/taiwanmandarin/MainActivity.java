@@ -1,11 +1,13 @@
 package com.xiaomei.taiwanmandarin;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
@@ -13,11 +15,15 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
 import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
 import android.util.Base64;
 import android.view.View;
 import android.view.Window;
+import android.view.WindowManager;
 import android.webkit.ConsoleMessage;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
@@ -45,11 +51,14 @@ import java.util.concurrent.Executors;
 public class MainActivity extends Activity implements TextToSpeech.OnInitListener {
 
     private static final int REQ_VOICE_INPUT = 2026;
+    private static final int REQ_AUDIO_PERMISSION = 2027;
     private static final String PREFS_NAME = "xiaomei_secure_prefs";
 
     private WebView webView;
     private TextToSpeech tts;
     private boolean ttsReady = false;
+    private SpeechRecognizer speechRecognizer;
+    private String pendingContinuousAccent = null;
     private ExecutorService networkExecutor;
     private Handler mainHandler;
     private SharedPreferences prefs;
@@ -91,7 +100,6 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                 if (url.startsWith("file://")) {
                     return false;
                 }
-                // Open external links in system browser
                 try {
                     Intent intent = new Intent(Intent.ACTION_VIEW, request.getUrl());
                     startActivity(intent);
@@ -134,6 +142,170 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
                 tts.setLanguage(Locale.TRADITIONAL_CHINESE);
             }
+            tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                @Override
+                public void onStart(String utteranceId) {
+                    notifyTtsEvent(utteranceId, "start");
+                }
+
+                @Override
+                public void onDone(String utteranceId) {
+                    notifyTtsEvent(utteranceId, "done");
+                }
+
+                @Override
+                public void onError(String utteranceId) {
+                    notifyTtsEvent(utteranceId, "error");
+                }
+
+                @Override
+                public void onStop(String utteranceId, boolean interrupted) {
+                    notifyTtsEvent(utteranceId, "stop");
+                }
+            });
+        }
+    }
+
+    private void notifyTtsEvent(String utteranceId, String event) {
+        String safeId = utteranceId != null ? utteranceId.replace("'", "") : "";
+        evalJs("window.__xmNativeTtsEvent && window.__xmNativeTtsEvent('"
+            + safeId + "','" + event + "');");
+    }
+
+    private void destroySpeechRecognizer() {
+        if (speechRecognizer != null) {
+            try {
+                speechRecognizer.cancel();
+                speechRecognizer.destroy();
+            } catch (Exception ignored) {
+            }
+            speechRecognizer = null;
+        }
+    }
+
+    private void startNativeSpeechRecognizer(String accent) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            pendingContinuousAccent = accent;
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_AUDIO_PERMISSION);
+            return;
+        }
+
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            deliverContinuousEvent("error", "", "Thiết bị chưa bật dịch vụ nhận diện giọng nói Google. Bạn có thể bấm nút Micro thường hoặc gõ trực tiếp.");
+            return;
+        }
+
+        destroySpeechRecognizer();
+
+        try {
+            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this);
+            speechRecognizer.setRecognitionListener(new RecognitionListener() {
+                @Override
+                public void onReadyForSpeech(Bundle params) {
+                    deliverContinuousEvent("ready", "", "");
+                }
+
+                @Override
+                public void onBeginningOfSpeech() {
+                    deliverContinuousEvent("speech_start", "", "");
+                }
+
+                @Override
+                public void onRmsChanged(float rmsdB) {
+                    float normalized = Math.max(0f, Math.min(1f, (rmsdB + 2f) / 12f));
+                    evalJs("window.__xmNativeListenRms && window.__xmNativeListenRms("
+                        + String.format(Locale.US, "%.2f", normalized) + ");");
+                }
+
+                @Override
+                public void onBufferReceived(byte[] buffer) {
+                }
+
+                @Override
+                public void onEndOfSpeech() {
+                    deliverContinuousEvent("speech_end", "", "");
+                }
+
+                @Override
+                public void onError(int error) {
+                    destroySpeechRecognizer();
+                    if (error == SpeechRecognizer.ERROR_NO_MATCH ||
+                        error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                        deliverContinuousEvent("no_speech", "", "");
+                    } else if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                        deliverContinuousEvent("error", "", "Bạn cần cấp quyền Microphone để trò chuyện giọng nói.");
+                    } else if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
+                        deliverContinuousEvent("no_speech", "", "");
+                    } else if (error == SpeechRecognizer.ERROR_NETWORK ||
+                        error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT) {
+                        deliverContinuousEvent("error", "", "Mạng yếu, dịch vụ nhận diện giọng nói chưa phản hồi.");
+                    } else {
+                        deliverContinuousEvent("no_speech", "", "");
+                    }
+                }
+
+                @Override
+                public void onResults(Bundle results) {
+                    ArrayList<String> matches = results != null
+                        ? results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        : null;
+                    String text = (matches != null && !matches.isEmpty()) ? matches.get(0) : "";
+                    destroySpeechRecognizer();
+                    if (text != null && !text.trim().isEmpty()) {
+                        deliverContinuousEvent("final", text.trim(), "");
+                    } else {
+                        deliverContinuousEvent("no_speech", "", "");
+                    }
+                }
+
+                @Override
+                public void onPartialResults(Bundle partialResults) {
+                    ArrayList<String> matches = partialResults != null
+                        ? partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        : null;
+                    if (matches != null && !matches.isEmpty()) {
+                        String text = matches.get(0);
+                        if (text != null && !text.trim().isEmpty()) {
+                            deliverContinuousEvent("partial", text.trim(), "");
+                        }
+                    }
+                }
+
+                @Override
+                public void onEvent(int eventType, Bundle params) {
+                }
+            });
+
+            Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            String lang = (accent != null && !accent.isEmpty()) ? accent : "zh-TW";
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang);
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, lang);
+            intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+            intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L);
+            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L);
+
+            speechRecognizer.startListening(intent);
+        } catch (Exception e) {
+            destroySpeechRecognizer();
+            String msg = e.getMessage() != null ? e.getMessage() : "Không thể khởi động micro liên tục.";
+            deliverContinuousEvent("error", "", msg);
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_AUDIO_PERMISSION) {
+            String accent = pendingContinuousAccent != null ? pendingContinuousAccent : "zh-TW";
+            pendingContinuousAccent = null;
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                mainHandler.post(() -> startNativeSpeechRecognizer(accent));
+            } else {
+                deliverContinuousEvent("error", "", "Bạn cần cấp quyền Microphone trong Cài đặt ứng dụng để dùng đối thoại liên tục.");
+            }
         }
     }
 
@@ -169,6 +341,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
 
     @Override
     protected void onDestroy() {
+        destroySpeechRecognizer();
         if (tts != null) {
             tts.stop();
             tts.shutdown();
@@ -198,6 +371,12 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private void deliverVoiceResult(String text, String error) {
         String js = "window.__xmNativeVoiceResult && window.__xmNativeVoiceResult('"
             + toB64(text) + "','" + toB64(error) + "');";
+        evalJs(js);
+    }
+
+    private void deliverContinuousEvent(String eventType, String text, String error) {
+        String js = "window.__xmNativeListenEvent && window.__xmNativeListenEvent('"
+            + eventType + "','" + toB64(text) + "','" + toB64(error) + "');";
         evalJs(js);
     }
 
@@ -237,7 +416,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
 
         @JavascriptInterface
         public String getAppVersion() {
-            return "1.0.0";
+            return "1.1.0";
         }
 
         @JavascriptInterface
@@ -250,6 +429,17 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         public String loadConfig(String key) {
             if (key == null) return "";
             return prefs.getString(key, "");
+        }
+
+        @JavascriptInterface
+        public void setKeepScreenOn(boolean enabled) {
+            mainHandler.post(() -> {
+                if (enabled) {
+                    getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                } else {
+                    getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                }
+            });
         }
 
         @JavascriptInterface
@@ -269,7 +459,15 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
 
         @JavascriptInterface
         public void speak(String text, String accent, float rate) {
-            if (!ttsReady || text == null || text.trim().isEmpty()) return;
+            speakWithId("xm_" + System.currentTimeMillis(), text, accent, rate, false);
+        }
+
+        @JavascriptInterface
+        public void speakWithId(String utteranceId, String text, String accent, float rate, boolean queueAdd) {
+            if (!ttsReady || text == null || text.trim().isEmpty()) {
+                notifyTtsEvent(utteranceId, "done");
+                return;
+            }
             mainHandler.post(() -> {
                 try {
                     Locale targetLocale = "zh-CN".equalsIgnoreCase(accent)
@@ -281,8 +479,10 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                     }
                     float clamped = Math.max(0.55f, Math.min(1.4f, rate));
                     tts.setSpeechRate(clamped);
-                    tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "xm_" + System.currentTimeMillis());
+                    int mode = queueAdd ? TextToSpeech.QUEUE_ADD : TextToSpeech.QUEUE_FLUSH;
+                    tts.speak(text, mode, null, utteranceId);
                 } catch (Exception ignored) {
+                    notifyTtsEvent(utteranceId, "error");
                 }
             });
         }
@@ -292,6 +492,16 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             if (tts != null) {
                 mainHandler.post(() -> tts.stop());
             }
+        }
+
+        @JavascriptInterface
+        public void startContinuousListen(String accent) {
+            mainHandler.post(() -> startNativeSpeechRecognizer(accent));
+        }
+
+        @JavascriptInterface
+        public void stopContinuousListen() {
+            mainHandler.post(MainActivity.this::destroySpeechRecognizer);
         }
 
         @JavascriptInterface

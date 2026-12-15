@@ -39,7 +39,7 @@ export function WordLookupPopover({
     <div
       role="dialog"
       aria-label="Tra cứu từ vựng tiếng Trung Phồn thể"
-      className="fixed inset-x-4 bottom-24 z-40 mx-auto max-w-md rounded-2xl border border-[#DFD5C5] bg-[#FFFFFF] p-4 shadow-[0_18px_40px_rgba(30,27,24,0.14)] sm:bottom-8"
+      className="fixed inset-x-4 bottom-24 z-[60] mx-auto max-w-md rounded-2xl border border-[#DFD5C5] bg-[#FFFFFF] p-4 shadow-[0_18px_40px_rgba(30,27,24,0.14)] sm:bottom-8"
     >
       <div className="flex items-start justify-between gap-3">
         <div>

@@ -9,7 +9,8 @@
 - **Chạm để tra từ (Tap-to-Lookup):** Chạm vào bất kỳ chữ Hán nào trong lời Tiểu Mỹ để tra nghĩa tiếng Việt, ghi chú cách dùng Đài Loan, nghe giọng mẫu và lưu ngay vào Flashcard SRS.
 - **Thẻ Sửa lỗi & Sắc thái Đài Loan (Inline Feedback):** Chạy song song sau mỗi câu học viên gửi — chấm điểm tự nhiên, gợi ý **cách người Đài hay nói (`地道說法`)**, nhận diện ý ngầm (`委婉語`), và hỗ trợ chêm tiếng Việt khi bí từ.
 - **Trí nhớ theo phiên & Dài hạn (Session Memory + Error Bank):** Tự động tóm tắt phiên học, tạo câu mở lời cho buổi sau, trích xuất Flashcard SM-2 SRS và đồng bộ qua Supabase RLS.
-- **Giọng nói Web Speech (`zh-TW` / `zh-CN`):** Nghe phát âm tốc độ tùy chỉnh + nút Đọc chậm + nhập liệu bằng giọng nói (Push-to-Talk).
+- **Chế độ Đối thoại Giọng nói Liên tục (Hands-Free Voice Call — v1.1.0):** Tự động nghe (`SpeechRecognizer` ngầm không popup trên Android / Web Speech trên trình duyệt) → gửi AI → tự động phát âm tiếng Trung Đài Loan (`TextToSpeech` `zh-TW`) → tự động mở lại micro cho lượt nói tiếp theo, hỗ trợ **Ngắt lời (Barge-in)**, **Ẩn phụ đề luyện nghe**, và **Nghe chậm 0.72x**.
+- **Ứng dụng Android APK độc lập (`android/build-apk.sh`):** Biên dịch ra file `XiaoMei-AI-v1.1.0.apk` chạy trực tiếp trên Android 8.0+ không cần server trung gian.
 
 ## Cấu hình & Chạy ứng dụng
 

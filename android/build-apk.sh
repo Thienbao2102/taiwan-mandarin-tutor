@@ -9,7 +9,7 @@ SDK_DIR="${ANDROID_HOME:-/opt/android-sdk}"
 BUILD_TOOLS="$SDK_DIR/build-tools/35.0.0"
 ANDROID_JAR="$SDK_DIR/platforms/android-35/android.jar"
 KEYSTORE="$ANDROID_DIR/xiaomei-release.jks"
-OUT_APK="$DIST_DIR/XiaoMei-AI-v1.0.0.apk"
+OUT_APK="$DIST_DIR/XiaoMei-AI-v1.1.0.apk"
 
 echo "==> [1/6] Building Tailwind CSS bundle for Android..."
 cd "$ROOT_DIR"

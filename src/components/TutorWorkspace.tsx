@@ -12,6 +12,7 @@ import {
   MessageCircle,
   Mic,
   MicOff,
+  PhoneCall,
   RotateCcw,
   Send,
   Settings,
@@ -41,6 +42,7 @@ import { GrammarFeedbackCard } from "@/components/GrammarFeedbackCard";
 import { ScenariosView } from "@/components/ScenariosView";
 import { FlashcardsView } from "@/components/FlashcardsView";
 import { SessionSummaryModal } from "@/components/SessionSummaryModal";
+import { VoiceCallOverlay } from "@/components/VoiceCallOverlay";
 import {
   SettingsAuthModal,
   type HealthStatus,
@@ -192,6 +194,7 @@ export function TutorWorkspace() {
   const stopDictationRef = useRef<(() => void) | null>(null);
 
   // Modals & Health
+  const [voiceCallOpen, setVoiceCallOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [probingHealth, setProbingHealth] = useState(false);
@@ -216,6 +219,22 @@ export function TutorWorkspace() {
     () => getScenarioById(activeSession.scenarioId),
     [activeSession.scenarioId]
   );
+
+  const latestAssistantMessage = useMemo(() => {
+    for (let i = activeSession.messages.length - 1; i >= 0; i--) {
+      const m = activeSession.messages[i];
+      if (m.role === "assistant" && m.contentTraditional) return m;
+    }
+    return null;
+  }, [activeSession.messages]);
+
+  const latestUserFeedback = useMemo(() => {
+    for (let i = activeSession.messages.length - 1; i >= 0; i--) {
+      const m = activeSession.messages[i];
+      if (m.role === "user" && m.feedback) return m.feedback;
+    }
+    return null;
+  }, [activeSession.messages]);
 
   const savedHanziSet = useMemo(
     () => new Set(flashcards.map((f) => f.hanzi)),
@@ -573,9 +592,13 @@ export function TutorWorkspace() {
     });
   };
 
-  const handleSendMessage = async (overrideText?: string) => {
+  const handleSendMessage = async (
+    overrideText?: string
+  ): Promise<{ traditional: string; translationVi?: string; error?: string }> => {
     const text = (overrideText ?? inputValue).trim();
-    if (!text || isStreaming) return;
+    if (!text || isStreaming) {
+      return { traditional: "" };
+    }
 
     setInputValue("");
     setHints([]);
@@ -657,6 +680,10 @@ export function TutorWorkspace() {
         }));
       });
 
+    let finalTraditional = "";
+    let finalTranslationVi = "";
+    let finalError: string | undefined;
+
     // 2. Stream main 1-vs-1 Traditional Chinese reply from OmniRoute
     try {
       const response = await fetch("/api/chat/stream", {
@@ -708,6 +735,7 @@ export function TutorWorkspace() {
             }
 
             if (evt.type === "delta" && evt.traditional) {
+              finalTraditional = evt.traditional;
               updateActiveSession((sess) => ({
                 ...sess,
                 messages: sess.messages.map((m) =>
@@ -717,6 +745,8 @@ export function TutorWorkspace() {
                 ),
               }));
             } else if (evt.type === "done") {
+              finalTraditional = evt.traditional || finalTraditional;
+              finalTranslationVi = evt.translationVi || "";
               updateActiveSession((sess) => ({
                 ...sess,
                 updatedAt: new Date().toISOString(),
@@ -736,7 +766,8 @@ export function TutorWorkspace() {
                 xpPoints: prev.xpPoints + 10,
               }));
             } else if (evt.type === "error") {
-              setStreamError(evt.error || "Có lỗi khi gọi OmniRoute.");
+              finalError = evt.error || "Có lỗi khi gọi OmniRoute.";
+              setStreamError(finalError);
             }
           } catch {
             // ignore malformed SSE chunk
@@ -744,9 +775,9 @@ export function TutorWorkspace() {
         }
       }
     } catch (err) {
-      setStreamError(
-        err instanceof Error ? err.message : "Lỗi kết nối mạng tới Backend."
-      );
+      finalError =
+        err instanceof Error ? err.message : "Lỗi kết nối mạng tới Backend.";
+      setStreamError(finalError);
       updateActiveSession((sess) => ({
         ...sess,
         messages: sess.messages.filter((m) => m.id !== assistantMsgId),
@@ -754,6 +785,12 @@ export function TutorWorkspace() {
     } finally {
       setIsStreaming(false);
     }
+
+    return {
+      traditional: finalTraditional,
+      translationVi: finalTranslationVi,
+      error: finalError,
+    };
   };
 
   const handleFetchHints = async () => {
@@ -1085,6 +1122,17 @@ export function TutorWorkspace() {
 
                 {/* Quick Controls */}
                 <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    id="voice-call-btn"
+                    type="button"
+                    onClick={() => setVoiceCallOpen(true)}
+                    title="Mở chế độ đối thoại giọng nói liên tục (nghe và trả lời)"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#2B6B57] px-3 py-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-[#225646] cursor-pointer"
+                  >
+                    <PhoneCall className="h-3.5 w-3.5" />
+                    <span>Đối thoại</span>
+                  </button>
+
                   <button
                     type="button"
                     onClick={cyclePhoneticMode}
@@ -1557,6 +1605,33 @@ export function TutorWorkspace() {
           summary={activeSummaryModal}
           onSaveAllAndClose={handleSaveSummaryAndClose}
           onClose={() => setActiveSummaryModal(null)}
+        />
+      )}
+
+      {/* Continuous Hands-Free Voice Call Mode */}
+      {voiceCallOpen && (
+        <VoiceCallOverlay
+          scenario={activeScenario}
+          latestAssistantMessage={latestAssistantMessage}
+          latestUserFeedback={latestUserFeedback}
+          phoneticMode={profile.phoneticMode}
+          voiceAccent={profile.voiceAccent}
+          voiceSpeed={profile.voiceSpeed}
+          showTranslation={profile.autoTranslate}
+          avatarSrc="/images/tutor-xiaomei.jpg"
+          onSendVoiceTurn={(spoken) => handleSendMessage(spoken)}
+          onCyclePhonetic={cyclePhoneticMode}
+          onToggleTranslation={() =>
+            handleUpdateProfile({
+              ...profile,
+              autoTranslate: !profile.autoTranslate,
+            })
+          }
+          onChangeSpeed={(speed) =>
+            handleUpdateProfile({ ...profile, voiceSpeed: speed })
+          }
+          onCharacterClick={handleCharacterClick}
+          onClose={() => setVoiceCallOpen(false)}
         />
       )}
 
